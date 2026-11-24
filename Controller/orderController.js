@@ -1,61 +1,84 @@
-const { poolPromise } = require("../db");
+const { poolPromise, sql } = require("../db");
+const {
+  ensureTeacherQuotaOrderTable,
+  updateTeacherQuotaForOrder,
+} = require("../utils/teacherQuota");
 
 const getallorders = async (req, res) => {
   const photocopier_id = req.query.photocopier_id;
+  console.log("photocopier_id", photocopier_id);
   try {
     const pool = await poolPromise;
 
-    const result = await pool.request().query(`
-    	SELECT 
-    o.order_id,
-    COALESCE(s.St_firstname + ' ' + s.St_lastname, e.Emp_firstname + ' ' + e.Emp_lastname) AS fullname,
-    o.user_id,
-    o.created_at,
-    o.status,
-    o.user_type,
-
-    COALESCE(ns.title, bs.title, pn.title) AS title,
-    COALESCE(ns.Course_no, '-') AS course_no,
-    COALESCE(ns.week_no, bs.week_no) AS week_no,
-
-    n.copies,
-    n.color_mode,
-    n.print_sides,
-    n.pickup_time,
-
-    CASE 
-        WHEN n.teacher_note_id IS NOT NULL THEN 'Course Note'
-        WHEN n.student_note_id IS NOT NULL THEN 'Student Note'
-        WHEN n.personal_note_id IS NOT NULL THEN 'Personal Note'
-        ELSE 'Unknown'
-    END AS note_type
-
-FROM ORDERS o
-
-INNER JOIN Note_Print_detail n 
-    ON o.order_id = n.order_id
-
-LEFT JOIN STMTR s 
-    ON s.Reg_No = o.user_id
-
-LEFT JOIN EMPMTR e 
-    ON e.Emp_no = o.user_id
-
-LEFT JOIN Notes ns 
-    ON ns.note_id = n.teacher_note_id  
-
-LEFT JOIN brilliantStudentNotes bs 
-    ON bs.note_id = n.student_note_id  
-
-LEFT JOIN PersonalNotes pn 
-    ON pn.personal_note_id = n.personal_note_id  
-
-WHERE o.status NOT IN ('rejected', 'delivered')
-and o.photocopier_id='${photocopier_id}'
-ORDER BY o.created_at ASC;
+    const result = await pool
+      .request()
+      .input("photocopier_id", photocopier_id)
+      .query(`
+    SELECT 
+        o.order_id,
+        COALESCE(s.St_firstname + ' ' + s.St_lastname, e.Emp_firstname + ' ' + e.Emp_lastname) AS fullname,
+        o.user_id,
+        o.created_at,
+        o.status,
+        o.user_type,
+        o.order_type,
 
 
+        COALESCE(ns.title, bs.title, pn.title) AS title,
+        COALESCE(ns.Course_no, '-') AS course_no,
+        COALESCE(ns.week_no, bs.week_no) AS week_no,
+        COALESCE(ns.file_url, bs.FilePath, pn.file_path) AS file_url,
 
+        n.copies,
+        n.color_mode,
+        n.print_sides,
+        n.page_ranges,
+        n.PaperWeight,
+      CONVERT(varchar(5), n.pickup_time, 108) AS pickup_time,
+
+        CASE 
+            WHEN n.teacher_note_id IS NOT NULL THEN 'Course Note'
+            WHEN n.student_note_id IS NOT NULL THEN 'Student Note'
+            WHEN n.personal_note_id IS NOT NULL THEN 'Personal Note'
+        END AS note_type
+
+    FROM ORDERS o
+
+    INNER JOIN Note_Print_detail n 
+        ON o.order_id = n.order_id
+
+    LEFT JOIN STMTR s 
+        ON s.Reg_No = o.user_id
+
+    LEFT JOIN EMPMTR e 
+        ON e.Emp_no = o.user_id
+
+    LEFT JOIN Notes ns 
+        ON ns.note_id = n.teacher_note_id  
+
+    LEFT JOIN brilliantStudentNotes bs 
+        ON bs.note_id = n.student_note_id  
+
+    LEFT JOIN PersonalNotes pn 
+        ON pn.personal_note_id = n.personal_note_id 
+
+    JOIN Photocopier p
+        ON p.id = o.photocopier_id
+
+    WHERE o.status NOT IN ('rejected', 'delivered')
+      AND o.photocopier_id = @photocopier_id
+
+     ORDER BY
+        CASE WHEN n.pickup_time IS NULL THEN 1 ELSE 0 END ASC,
+        CONVERT(time, n.pickup_time) ASC,
+
+        CASE
+            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'teacher' THEN 1
+            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'student' THEN 2
+            ELSE 3
+        END ASC,
+
+        o.created_at ASC;
         `);
 
 //     const stationeryorder = await pool.request().query(`
@@ -118,12 +141,15 @@ ORDER BY o.created_at ASC;
     });
   }
 };
-
 const confirmorder = async (req, res) => {
   const { order_id, O_status } = req.body;
   console.log("order_id", order_id, O_status);
+  let transaction;
   try {
     const pool = await poolPromise;
+    await ensureTeacherQuotaOrderTable(pool);
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
     // const result = await pool.request().query(`
     //     SELECT 
@@ -154,10 +180,17 @@ const confirmorder = async (req, res) => {
     //   });
     // }
 
-    await pool.request().query(`
+    if (O_status === "rejected") {
+      await updateTeacherQuotaForOrder(transaction, order_id, O_status);
+    }
+
+    await new sql.Request(transaction)
+      .input("order_id", sql.Int, Number(order_id))
+      .input("status", sql.VarChar(30), O_status)
+      .query(`
         UPDATE ORDERS
-        SET status='${O_status}'
-        WHERE order_id ='${order_id}';
+        SET status = @status
+        WHERE order_id = @order_id
       `);
 
   
@@ -169,11 +202,19 @@ const confirmorder = async (req, res) => {
     //     `);
     // }
 
+    await transaction.commit();
     return res.status(200).json({
       success: true,
       message: "Order confirmed successfully",
     });
   } catch (err) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("Failed to roll back order confirmation:", rollbackError);
+      }
+    }
     console.error(err);
     res.status(500).json({
       success: false,
@@ -184,6 +225,7 @@ const confirmorder = async (req, res) => {
 
 const removeorder = async (req, res) => {
   const { order_id } = req.params; 
+  let transaction;
 
   if (!order_id) {
     return res.status(400).json({
@@ -194,20 +236,42 @@ const removeorder = async (req, res) => {
 
   try {
     const pool = await poolPromise;
+    await ensureTeacherQuotaOrderTable(pool);
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
-    await pool.request().query(`
+    await updateTeacherQuotaForOrder(transaction, order_id, "rejected");
+    await new sql.Request(transaction)
+      .input("order_id", sql.Int, Number(order_id))
+      .query(`
             DELETE FROM Note_Print_detail
-            WHERE order_id = '${order_id}';
+            WHERE order_id = @order_id;
           `);
-    await pool.request().query(`
+    await new sql.Request(transaction)
+      .input("order_id", sql.Int, Number(order_id))
+      .query(`
             DELETE FROM ORDERS
-            WHERE order_id = '${order_id}';
+            WHERE order_id = @order_id;
           `);
+    await new sql.Request(transaction)
+      .input("order_id", sql.Int, Number(order_id))
+      .query(`
+            DELETE FROM dbo.TeacherQuotaPrintOrder
+            WHERE order_id = @order_id;
+          `);
+    await transaction.commit();
     res.status(200).json({
       success: true,
       message: "Order removed successfully",
     });
   } catch (err) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("Failed to roll back order removal:", rollbackError);
+      }
+    }
     console.error(err);
     res.status(500).json({
       success: false,
@@ -217,7 +281,14 @@ const removeorder = async (req, res) => {
 };
 
 const allordercount = async (req, res) => {
-  try {
+  const photocopierid=req.query.photocopierid;
+  if(!photocopierid){
+   return res.status(400).json({
+      status: 400,
+      message: "photocopierid is required",
+    });
+  } 
+  try{
     const pool = await poolPromise;
 
     const pendingorder = await pool.request().query(`
@@ -225,18 +296,29 @@ const allordercount = async (req, res) => {
                 FROM ORDERS 
                
                 where  status='pending'
+                 and photocopier_id=${photocopierid}
             `);
     const readyorder = await pool.request().query(`
                 SELECT COUNT(*) AS total_orders 
                 FROM ORDERS 
                
                 where  status='completed'
+                and photocopier_id=${photocopierid}
+            `);
+
+              const deliveredorder = await pool.request().query(`
+                SELECT COUNT(*) AS total_orders 
+                FROM ORDERS 
+               
+                where  status='delivered'
+                and photocopier_id=${photocopierid}
             `);
     return res.status(200).json({
       success: true,
       message: "Order status fetched successfully",
       pendingorder: pendingorder.recordset[0].total_orders,
       readyorder: readyorder.recordset[0].total_orders,
+      deliveredorder: deliveredorder.recordset[0].total_orders,
     });
   } catch (err) {
     console.error(err);
@@ -249,20 +331,40 @@ const allordercount = async (req, res) => {
 
 const updateorderstatus = async (req, res) => {
   const { order_id, O_status } = req.body;
+  let transaction;
 
   try {
     const pool = await poolPromise;
-    await pool.request().query(`
-            UPDATE ORDERS
-            SET status = '${O_status}'
-            WHERE order_id='${order_id}';
-          `);
+    await ensureTeacherQuotaOrderTable(pool);
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
+    if (O_status === "completed" || O_status === "delivered" || O_status === "rejected") {
+      await updateTeacherQuotaForOrder(transaction, order_id, O_status);
+    }
+
+    await new sql.Request(transaction)
+      .input("order_id", sql.Int, Number(order_id))
+      .input("status", sql.VarChar(30), O_status)
+      .query(`
+        UPDATE ORDERS
+        SET status = @status
+        WHERE order_id = @order_id
+      `);
+
+    await transaction.commit();
     return res.status(200).json({
       success: true,
       message: "Order completed successfully",
     });
   } catch (err) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("Failed to roll back order status update:", rollbackError);
+      }
+    }
     console.error(err);
     res.status(500).json({
       success: false,
@@ -350,6 +452,33 @@ ORDER BY o.created_at DESC;
   }
 };
 
+
+const todaypendingorders =async(req,res)=>{
+  const {photocopier_id}=req.body;
+  if(!photocopier_id){
+return res.status(400).json({
+      success: false,
+      message: "photocopier_id required",
+    });
+
+  } 
+    try{
+      const pool =await poolPromise;
+      const result =pool.request().query(` select count(*) as pending_orders from ORDERS where status='pending' and photocopier_id='${photocopier_id}'`);
+      return res.json({
+        success: true,
+        message: "pending orders fetched successfully",
+        pendingorderscount: result.recordset
+      });
+    }
+    catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+}
 module.exports = {
   getallorders,
   confirmorder,
@@ -357,4 +486,5 @@ module.exports = {
   allordercount,
   updateorderstatus,
   getHistory,
+todaypendingorders,
 };

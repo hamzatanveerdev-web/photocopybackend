@@ -1,6 +1,7 @@
 const { poolPromise, sql } = require("../db");
 const multer = require("multer");
 const fs = require("fs");
+const { getPageCount } = require("../utils/pageCount");
 
 //teacher enroll course show
 const teacherenrollcourse = async (req, res) => {
@@ -90,10 +91,10 @@ const filesstorage = multer.diskStorage({
 const files = multer({ storage: filesstorage });
 
 const uploadCourseNotes = async (req, res) => {
-  const { title, Emp_no, Course_no, week_no, no_of_pages, notify_students } =
+  const { title, Emp_no, Course_no, week_no, notify_students } =
     req.body;
 
-  if (!title || !Emp_no || !Course_no || !week_no || !no_of_pages) {
+  if (!title || !Emp_no || !Course_no || !week_no ) {
     return res.status(400).json({
       success: false,
       message: "Missing required fields",
@@ -110,6 +111,11 @@ const uploadCourseNotes = async (req, res) => {
   try {
     const pool = await poolPromise;
 
+    const pageCount = await getPageCount(req.file.path);
+    console.log(pageCount);
+
+
+    console.log("totalpage in file have "+pageCount);
     const result = await pool
       .request()
       .input("Course_no", sql.NVarChar, Course_no)
@@ -143,7 +149,7 @@ const uploadCourseNotes = async (req, res) => {
       .input("Emp_no", sql.NVarChar, Emp_no)
       .input("Course_no", sql.NVarChar, Course_no)
       .input("week_no", sql.Int, week_no)
-      .input("no_of_pages", sql.Int, no_of_pages)
+      .input("no_of_pages", sql.Int, pageCount)
       .input("status", sql.NVarChar, status)
       .input("SOS", sql.NVarChar, SOS)
       .input("DISCIPLINE", sql.NVarChar, DISCIPLINE)
@@ -339,7 +345,10 @@ const getBrilliantStudentNotesRequest = async (req, res) => {
     const pool = await poolPromise;
     const result = await pool.request().input("emp_no", sql.NVarChar, emp_no)
       .query(`
-      SELECT distinct bsn.*, s.St_firstname + ' ' + s.St_lastname AS StudentName, c.Course_desc
+      SELECT distinct bsn.*, s.St_firstname + ' ' + s.St_lastname AS StudentName, c.Course_desc,
+        (SELECT COUNT(*) FROM BrilliantNoteDownloads bnd WHERE bnd.NoteId = bsn.note_id) AS download_count,
+        (SELECT COUNT(*) FROM BrilliantNoteRatings bnr WHERE bnr.NoteId = bsn.note_id) AS rating_count,
+        (SELECT AVG(CAST(bnr.Stars AS DECIMAL(4, 2))) FROM BrilliantNoteRatings bnr WHERE bnr.NoteId = bsn.note_id) AS average_rating
       FROM brilliantStudentNotes bsn
       LEFT JOIN STMTR s ON s.Reg_No = bsn.StudentId
       LEFT JOIN CRSMTR c ON c.course_no = bsn.Course_no
@@ -597,6 +606,157 @@ const countTeacherNotes = async (req, res) => {
     });
   }
 };
+//fetch designation for assign quota 
+const designation =async(ewq,res)=>{
+  try{
+    const pool=await poolPromise;
+    const result=await pool.request().query(`
+      SELECT DISTINCT Designation
+      FROM TeacherDesignation
+    `);
+    console.log(result);
+    return res.status(200).json({
+      success: true,
+      message: "Designation fetched successfully",
+      data: result.recordset,
+    });
+  }
+  catch(err){
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+}
+
+const teacherquotaassignment = async (req, res) => {
+  const {designation, semesterno, pages } = req.body;
+
+
+  const todayyearget=new Date();
+  const year=todayyearget.getFullYear();
+  if (!designation || !semesterno || !pages) {
+    return res.status(400).json({
+      success: false,
+      message: "All fields are required",
+    });
+  }
+
+  try {
+    const pool = await poolPromise;
+
+    const findTeachers = await pool.request().query(`
+      SELECT DISTINCT Emp_No, Designation
+      FROM TeacherDesignation
+      WHERE LTRIM(RTRIM(Designation)) =
+            LTRIM(RTRIM('${designation}'))
+        AND Emp_No IS NOT NULL
+    `);
+
+    if (findTeachers.recordset.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No teachers found for this designation",
+      });
+    }
+
+    for (const teacher of findTeachers.recordset) {
+      await pool.request().query(`
+        INSERT INTO TeacherQuota
+          (Emp_No,Designation, SemesterNo,
+           TotalPages)
+        VALUES (
+          '${teacher.Emp_No}',
+          '${teacher.Designation}',
+          '${semesterno+year}',
+          ${pages}
+        )
+      `);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Teacher quotas assigned successfully",
+      teachersUpdated: findTeachers.recordset.length,
+      pagesPerTeacher: Number(pages),
+    });
+
+  } catch (err) {
+    console.error(err);
+
+    return res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+};
+
+
+const fetchassignquotadesignations=async(req,res)=>{
+  try{
+    const pool=await poolPromise;
+    const result=await pool.request().query(`
+      SELECT DISTINCT Designation,TotalPages,SemesterNo
+      FROM TeacherQuota
+    `);
+    console.log(result);
+    return res.status(200).json({
+      success: true,
+      message: "Designation fetched successfully",
+      data: result.recordset,
+    });
+  }
+  catch(err){
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+}
+
+const getTeacherQuota = async (req, res) => {
+  const empNo = req.query.emp_no;
+
+  if (!empNo) {
+    return res.status(400).json({
+      success: false,
+      message: "Employee number is required",
+    });
+  }
+
+  try {
+    const pool = await poolPromise;
+    const result = await pool
+      .request()
+      .input("emp_no", sql.NVarChar, empNo)
+      .query(`
+        SELECT
+          Emp_No,
+          SemesterNo,
+          TotalPages,
+          ISNULL(UsedPages, 0) AS UsedPages,
+          ISNULL(ReservedPages, 0) AS ReservedPages,
+          Designation
+        FROM TeacherQuota
+        WHERE Emp_No = @emp_no
+      `);
+
+    return res.status(200).json({
+      success: true,
+      data: result.recordset,
+    });
+  } catch (err) {
+    console.error("Failed to fetch teacher quota:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch teacher quota",
+    });
+  }
+};
+
+
 module.exports = {
   teacherenrollcourse,
   courseNotes,
@@ -610,4 +770,8 @@ module.exports = {
   removeBrilliantStudent,
   deletenotes,
   countTeacherNotes,
+  teacherquotaassignment,
+  designation,
+  fetchassignquotadesignations,
+  getTeacherQuota
 };

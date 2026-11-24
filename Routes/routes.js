@@ -1,6 +1,60 @@
 const express = require('express');
 const router = express.Router();
 
+const { recordBrilliantNoteDownload } = require("../Controller/brilliantNoteDownloadsController");
+const {
+  checkBrilliantNoteRating,
+  rateBrilliantNote,
+} = require("../Controller/brilliantNoteRatingsController");
+
+const multer = require("multer");
+const path = require("path");
+const { PDFDocument } = require("pdf-lib");
+const AdmZip = require("adm-zip");
+
+const file = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+async function countPagesFromBuffer(buffer, originalName) {
+  const ext = path.extname(originalName).toLowerCase();
+
+  // Images: 1 page
+  if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return 1;
+
+  // PDF
+  if (ext === ".pdf") {
+    const pdf = await PDFDocument.load(buffer, { ignoreEncryption: true });
+    return pdf.getPageCount();
+  }
+
+  // DOCX
+  if (ext === ".docx") {
+    const xml = new AdmZip(buffer).readAsText("docProps/app.xml");
+    const m = /<Pages>(\d+)<\/Pages>/.exec(xml);
+    return m ? Number(m[1]) : 1;
+  }
+
+  throw new Error("Unsupported file type");
+}
+
+router.post("/count-pages", file.single("file"), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, error: "File nahi mili" });
+    }
+    const pages = await countPagesFromBuffer(req.file.buffer, req.file.originalname);
+    res.json({ success: true, pages });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+
+
+
 // Import from individual controller files
 const {
   teacherlogin,
@@ -20,9 +74,13 @@ const {
   getBrilliantCourses,
   uploadBrilliantNotes,
   getallphotocopier,
+  findnearest,
+
   studentphotocopiers,
   studentphotocopiersget,
   deletestudentselectedphotocopier,
+  coursenotesonly,
+  getbrilliantstudents,
 } = require('../Controller/studentController');
 
 const {
@@ -39,6 +97,10 @@ const {
   deletenotes,
   removeBrilliantStudent,
   countTeacherNotes,
+  teacherquotaassignment,
+  designation,
+  fetchassignquotadesignations,
+  getTeacherQuota,
 } = require('../Controller/teacherController');
 
 const {
@@ -52,10 +114,12 @@ const {
 } = require('../Controller/stationeryController');
 
 const {
+  autoweeklyprint,
   NotesPrintRequest,
   CreateNotePrintRequest,
   personalnoteprintorder,
-  files: printFiles,
+ // files: printFiles,
+  getprintschedulebyreqno,
 } = require('../Controller/printController');
 
 const {
@@ -65,6 +129,7 @@ const {
   getHistory,
   allordercount,
   updateorderstatus,
+  todaypendingorders,
 } = require('../Controller/orderController');
 
 const {
@@ -81,6 +146,10 @@ const {
 } = require('../Controller/notificationController');
 
 
+const {getallusersphotocopiers,
+  getaddress,
+} = require('../Controller/photocopierController');
+
 //admin
 const {  addParent, getParents, deleteParent,loginadmin } = require('../Controller/adminController');
 
@@ -94,14 +163,27 @@ router.get('/getallphotocopier', getallphotocopier);
 router.post('/studentphotocopiers', studentphotocopiers);
 router.get('/studentphotocopiersget', studentphotocopiersget);
 
+router.post('/findnearest', findnearest);
+
+router.get('/coursenotesonly', coursenotesonly);
+
+
+router.get('/getbrilliantstudents', getbrilliantstudents);
+
+
+
 router.delete('/deletestudentselectedphotocopier', deletestudentselectedphotocopier);
 router.get('/EnrolledCourses', EnrollerdCourses);
 router.get('/viewCoursesnotes',  TeacherCoursesnotes);
 router.get('/NotesPrintRequestdetails', NotesPrintRequest); 
+router.post('/autoweeklyprint', autoweeklyprint);
 router.get('/Wallet', Wallet);
 router.get('/transactions',transactions) 
 router.get('/Stationery', Stationery);
 router.get('/getBrilliantNotes',getBrilliantNotes)
+router.post('/brilliant-note-downloads', recordBrilliantNoteDownload)
+router.get('/brilliant-note-ratings/check', checkBrilliantNoteRating)
+router.post('/brilliant-note-ratings', rateBrilliantNote)
 router.get('/Stationery/:id', Stationerygetbyid);
 router.put('/Stationery/:id', upload.single("image"), editstationery); 
 router.get('/ordercount', ordercount);
@@ -121,6 +203,9 @@ router.get('/ShopkeeperLogin', ShopkeeperLogin);
 router.post('/registerShopkeeper', registerShopkeeper);
 //router.post('/verifyShopkeeperOtp', verifyShopkeeperOtp);
 
+//print route
+router.get('/getprintschedulebyreqno', getprintschedulebyreqno);
+
 //router.post('/notifications', createNotification);
 router.post('/sendnotification', sendnotification);
 
@@ -136,6 +221,7 @@ router.get('/allordercount',allordercount)
 
 router.put('/updateorderstatus',updateorderstatus)
 
+router.get(`/todaypendingorders`,todaypendingorders);
 
    
 //teacher 
@@ -152,6 +238,11 @@ router.put('/removeBrilliantStudent',removeBrilliantStudent);
 router.put('/rejectStudentNotes',rejectStudentNotes);
 router.delete('/deletenotes',deletenotes);
 router.get('/teachernotescount',countTeacherNotes);
+router.post('/teacherquotaassignment',teacherquotaassignment);
+router.get('/designationteacher',designation);
+
+router.get('/fetchassignquotadesignations',fetchassignquotadesignations);
+router.get('/teacherquota', getTeacherQuota);
 
 module.exports = router;
 
@@ -171,7 +262,9 @@ router.post('/addwalletamount', addWalletAmount);
 router.get('/recenttransactions', getRecentTransactions); 
 
 
-
+//photocopier routes
+router.get('/getallusersphotocopiers', getallusersphotocopiers);
+router.get('/getaddress', getaddress);
 
 
 
