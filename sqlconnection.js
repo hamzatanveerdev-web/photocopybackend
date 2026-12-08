@@ -8,11 +8,11 @@
 //     trustServerCertificate: true
 //   }
 // };
- 
+  
 // module.exports = config; 
 
 const config = {
-  driver: 'msnodesqlv8',
+  driver: 'msnodesqlv8', 
   connectionString:
     "Driver={ODBC Driver 17 for SQL Server};Server=hamza0322\\SQLEXPRESS;Database=BIITDBNew;Trusted_Connection=yes;TrustServerCertificate=yes;"
 };
