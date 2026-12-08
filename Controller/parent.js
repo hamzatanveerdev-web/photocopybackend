@@ -83,6 +83,153 @@ console.log(parent_id)
         })
     }                   
 }
+
+const addParentChildren = async (req, res) => {
+  const { parent_id, children, child_ids } = req.body || {};
+  const parentId = Number(parent_id);
+
+  if (!Number.isInteger(parentId) || parentId < 1) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid parent_id is required",
+    });
+  }
+
+  const childrenToAdd = Array.isArray(children)
+    ? children
+    : Array.isArray(child_ids)
+      ? child_ids.map((child_id) => ({ child_id }))
+      : null;
+
+  if (
+    !childrenToAdd ||
+    childrenToAdd.length === 0 ||
+    childrenToAdd.some((child) => {
+      const childId = child && child.child_id;
+      const relationship = child && child.relationship;
+      return (
+        (typeof childId !== "string" && typeof childId !== "number") ||
+        (typeof childId === "number" && !Number.isFinite(childId)) ||
+        !String(childId).trim() ||
+        String(childId).trim().length > 50 ||
+        (relationship !== undefined &&
+          (typeof relationship !== "string" ||
+            !relationship.trim() ||
+            relationship.trim().length > 20))
+      );
+    })
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "children must be a non-empty array of valid child IDs and relationships",
+    });
+  }
+
+  const normalizedChildren = childrenToAdd.map((child) => ({
+    childId: String(child.child_id).trim(),
+    relationship: child.relationship && child.relationship.trim(),
+  }));
+  const childIds = normalizedChildren.map((child) => child.childId);
+  if (new Set(childIds).size !== childIds.length) {
+    return res.status(400).json({
+      success: false,
+      message: "children must not contain duplicate child IDs",
+    });
+  }
+
+  let transaction;
+  try {
+    const pool = await poolPromise;
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    const parentResult = await new sql.Request(transaction)
+      .input("parent_id", sql.Int, parentId)
+      .query("SELECT parent_id FROM Parent WHERE parent_id = @parent_id");
+
+    if (parentResult.recordset.length === 0) {
+      await transaction.rollback();
+      return res.status(404).json({
+        success: false,
+        message: "Parent not found",
+      });
+    }
+
+    const addedChildIds = [];
+    const alreadyLinkedChildIds = [];
+
+    for (const child of normalizedChildren) {
+      const childId = child.childId;
+      const studentResult = await new sql.Request(transaction)
+        .input("child_id", sql.VarChar(50), childId)
+        .query("SELECT TOP (1) Reg_No, sex FROM STMTR WHERE Reg_No = @child_id");
+
+      if (studentResult.recordset.length === 0) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: `Student ${childId} not found`,
+        });
+      }
+
+      const existingRelation = await new sql.Request(transaction)
+        .input("parent_id", sql.Int, parentId)
+        .input("child_id", sql.VarChar(50), childId)
+        .query(`
+          SELECT TOP (1) parent_student_id
+          FROM ParentStudent
+          WHERE parent_id = @parent_id AND child_id = @child_id
+        `);
+
+      if (existingRelation.recordset.length > 0) {
+        alreadyLinkedChildIds.push(childId);
+        continue;
+      }
+
+      const sex = String(studentResult.recordset[0].sex || "").toLowerCase();
+      const relationship =
+        child.relationship || (sex === "m" ? "Son" : sex === "f" ? "Daughter" : "Child");
+
+      await new sql.Request(transaction)
+        .input("parent_id", sql.Int, parentId)
+        .input("child_id", sql.VarChar(50), childId)
+        .input("relationship", sql.VarChar(20), relationship)
+        .query(`
+          INSERT INTO ParentStudent (parent_id, child_id, relationship)
+          VALUES (@parent_id, @child_id, @relationship)
+        `);
+
+      addedChildIds.push(childId);
+    }
+
+    await transaction.commit();
+
+    return res.status(200).json({
+      success: true,
+      message: "Children linked to parent successfully",
+      data: {
+        parent_id: parentId,
+        added_child_ids: addedChildIds,
+        already_linked_child_ids: alreadyLinkedChildIds,
+      },
+    });
+  } catch (err) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("Failed to roll back parent-child links:", rollbackError);
+      }
+    }
+    console.error("Add parent children error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to link children to parent",
+      error: err.message,
+    });
+  }
+};
+
 const addWalletAmount=async(req,res)=>{
     try{
          if(!req.body.parent_id){
@@ -152,6 +299,7 @@ const addWalletAmount=async(req,res)=>{
         })
     }
 }
+
 const getRecentTransactions = async (req, res) => {
     try {
 
@@ -236,6 +384,6 @@ ORDER BY o.created_at DESC`);
     }
 };
 module.exports={
-    getEnrolledChildren,addWalletAmount,getRecentTransactions,loginparent
+    getEnrolledChildren,addParentChildren,addWalletAmount,getRecentTransactions,loginparent
 }
 

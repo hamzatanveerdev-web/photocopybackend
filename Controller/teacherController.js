@@ -91,7 +91,7 @@ const filesstorage = multer.diskStorage({
 const files = multer({ storage: filesstorage });
 
 const uploadCourseNotes = async (req, res) => {
-  const { title, Emp_no, Course_no, week_no, notify_students } =
+  const { title, Emp_no, Course_no, week_no, notify_students,DISCIPLINE,SOS } =
     req.body;
 
   if (!title || !Emp_no || !Course_no || !week_no ) {
@@ -115,24 +115,7 @@ const uploadCourseNotes = async (req, res) => {
     console.log(pageCount);
 
 
-    console.log("totalpage in file have "+pageCount);
-    const result = await pool
-      .request()
-      .input("Course_no", sql.NVarChar, Course_no)
-      .input("Emp_no", sql.NVarChar, Emp_no).query(`
-        SELECT SOS, DISCIPLINE FROM ALLOCATE a
-        WHERE Course_no= @Course_no and Emp_no= @Emp_no   AND a.SEMESTER_NO = (SELECT MAX(SEMESTER_NO) FROM ALLOCATE WHERE EMP_NO = @Emp_no AND COURSE_NO = @Course_no)
-      `);
-
-    if (result.recordset.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Course not found or not assigned to this teacher",
-      });
-    }
-
-    const SOS = result.recordset[0].SOS;
-    const DISCIPLINE = result.recordset[0].DISCIPLINE;
+    console.log("totalpage in file have "+pageCount);   
 
     let status = "";
     if (Emp_no) {
@@ -211,6 +194,46 @@ const uploadCourseNotes = async (req, res) => {
     });
   }
 };
+
+const selectspacificcoursediscipline=async(req,res)=>{
+  const {Course_no,Emp_no}=req.query;
+  if (!Course_no || !Emp_no) {
+    return res.status(400).json({
+      success: false,
+      message: "Missing required fields",
+    });
+  }
+  try {
+    const pool = await poolPromise;
+    const result = await pool
+      .request()
+      .input("Course_no", sql.NVarChar, Course_no)
+      .input("Emp_no", sql.NVarChar, Emp_no).query(`
+        SELECT SOS, DISCIPLINE FROM ALLOCATE a
+        WHERE Course_no= @Course_no and Emp_no= @Emp_no   AND a.SEMESTER_NO = (SELECT MAX(SEMESTER_NO) FROM ALLOCATE WHERE EMP_NO = @Emp_no AND COURSE_NO = @Course_no)
+      `);
+
+    if (result.recordset.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Course not found or not assigned to this teacher",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Course discipline fetched successfully",
+      data: result.recordset,
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+
+}
 
 const viewenrollcoursestudent = async (req, res) => {
   const Emp_no = req.query.emp_no;
@@ -314,10 +337,19 @@ const markbrilliant = async (req, res) => {
       .request()
       .input("emp_no", sql.NVarChar, emp_no)
       .input("reg_no", sql.NVarChar, reg_no)
-      .input("message", sql.NVarChar, message).query(`
-            INSERT INTO Notifications (sender_id, receiver_id, message, user_type)
-            VALUES (@emp_no, @reg_no, @message, 'teacher');
-          `);
+      .input("message", sql.NVarChar, message)
+      .input("notification_type", sql.NVarChar, "BRILLIANT_STUDENT_MARKED")
+      .input("title", sql.NVarChar, "Marked as Brilliant")
+      .query(`
+        INSERT INTO Notifications (
+          receiver_id, receiver_role, sender_id, sender_role,
+          notification_type, title, message, reference_id, reference_type, is_read
+        )
+        VALUES (
+          @reg_no, 'student', @emp_no, 'teacher',
+          @notification_type, @title, @message, NULL, 'BRILLIANT_STUDENT', 0
+        );
+      `);
     return res.status(200).json({
       success: true,
       message: "Brilliant marked successfully",
@@ -611,8 +643,8 @@ const designation =async(ewq,res)=>{
   try{
     const pool=await poolPromise;
     const result=await pool.request().query(`
-      SELECT DISTINCT Designation
-      FROM TeacherDesignation
+      SELECT DISTINCT Emp_No ,TeacherName+'-'+Designation as Designation
+      FROM TeacherDesignation where Emp_No is not null
     `);
     console.log(result);
     return res.status(200).json({
@@ -631,56 +663,71 @@ const designation =async(ewq,res)=>{
 }
 
 const teacherquotaassignment = async (req, res) => {
-  const {designation, semesterno, pages } = req.body;
+  const { emp_no, semesterno, pages } = req.body || {};
+  const empNo =
+    typeof emp_no === "string" || typeof emp_no === "number"
+      ? String(emp_no).trim()
+      : "";
+  const pageCount = Number(pages);
+  const validSemester =
+    (typeof semesterno === "string" && semesterno.trim().length > 0) ||
+    (typeof semesterno === "number" && Number.isFinite(semesterno));
 
-
-  const todayyearget=new Date();
-  const year=todayyearget.getFullYear();
-  if (!designation || !semesterno || !pages) {
+  if (!emp_no || !validSemester || !Number.isInteger(pageCount) || pageCount < 1) {
     return res.status(400).json({
       success: false,
-      message: "All fields are required",
+      message: "A valid Emp_No, semester number, and positive page count are required",
     });
   }
 
   try {
     const pool = await poolPromise;
+    const teacherResult = await pool.request()
+      .input("emp_no", sql.NVarChar(100), empNo)
+      .query(`
+        SELECT TOP (1) Emp_No, Designation
+        FROM TeacherDesignation
+        WHERE Emp_No = @emp_no
+        ORDER BY Designation
+      `);
 
-    const findTeachers = await pool.request().query(`
-      SELECT DISTINCT Emp_No, Designation
-      FROM TeacherDesignation
-      WHERE LTRIM(RTRIM(Designation)) =
-            LTRIM(RTRIM('${designation}'))
-        AND Emp_No IS NOT NULL
-    `);
-
-    if (findTeachers.recordset.length === 0) {
-      return res.status(400).json({
+    if (teacherResult.recordset.length === 0) {
+      return res.status(404).json({
         success: false,
-        message: "No teachers found for this designation",
+        message: "Teacher not found",
       });
     }
 
-    for (const teacher of findTeachers.recordset) {
-      await pool.request().query(`
-        INSERT INTO TeacherQuota
-          (Emp_No,Designation, SemesterNo,
-           TotalPages)
-        VALUES (
-          '${teacher.Emp_No}',
-          '${teacher.Designation}',
-          '${semesterno+year}',
-          ${pages}
-        )
-      `);
-    }
+    const year = new Date().getFullYear();
+    const semesterNo = String(semesterno + year);
 
-    return res.status(200).json({
-      success: true,
-      message: "Teacher quotas assigned successfully",
-      teachersUpdated: findTeachers.recordset.length,
-      pagesPerTeacher: Number(pages),
-    });
+    const check=await pool.request().query(` select SemesterNo from TeacherQuota where Emp_No = '${empNo}' and SemesterNo = '${semesterNo}' ` )
+
+    if(check.recordset.length>0){
+      return res.status(400).json({
+        success: false,
+        message: "Quota for this teacher and semester already assigned",
+      });
+    }
+    else{
+    const teacher = teacherResult.recordset[0];
+    await pool.request()
+      .input("emp_no", sql.NVarChar(100), empNo)
+      .input("designation", sql.NVarChar(100), teacher.Designation)
+      .input("semester_no", sql.NVarChar(100), semesterNo)
+
+      .input("total_pages", sql.Int, pageCount)
+      .query(`
+        INSERT INTO TeacherQuota (Emp_No, Designation, SemesterNo, TotalPages)
+        VALUES (@emp_no, @designation, @semester_no, @total_pages)
+      `);
+      return res.status(200).json({
+        success: true,
+        message: "Teacher quotas assigned successfully",
+        teachersUpdated: 1,
+        pagesPerTeacher: pageCount,
+      });
+    }
 
   } catch (err) {
     console.error(err);
@@ -693,28 +740,38 @@ const teacherquotaassignment = async (req, res) => {
 };
 
 
-const fetchassignquotadesignations=async(req,res)=>{
-  try{
-    const pool=await poolPromise;
-    const result=await pool.request().query(`
-      SELECT DISTINCT Designation,TotalPages,SemesterNo
-      FROM TeacherQuota
+const fetchassignquotadesignations = async (req, res) => {
+  try {
+    const pool = await poolPromise;
+
+    const result = await pool.request().query(`
+      SELECT DISTINCT
+          tq.Emp_No,
+          e.Emp_firstname + ' ' + e.Emp_lastname AS EmployeeName,
+          tq.Designation,
+          tq.TotalPages,
+          tq.UsedPages,
+          tq.SemesterNo
+      FROM TeacherQuota tq
+      INNER JOIN EMPMTR e
+          ON e.Emp_no = tq.Emp_No
     `);
-    console.log(result);
+
     return res.status(200).json({
       success: true,
       message: "Designation fetched successfully",
       data: result.recordset,
     });
-  }
-  catch(err){
+
+  } catch (err) {
     console.error(err);
-    res.status(500).json({
+
+    return res.status(500).json({
       success: false,
       error: err.message,
     });
   }
-}
+};
 
 const getTeacherQuota = async (req, res) => {
   const empNo = req.query.emp_no;
@@ -762,6 +819,7 @@ module.exports = {
   courseNotes,
   files,
   uploadCourseNotes,
+  selectspacificcoursediscipline,
   viewenrollcoursestudent,
   markbrilliant,
   getBrilliantStudentNotesRequest,

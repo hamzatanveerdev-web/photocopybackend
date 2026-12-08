@@ -107,11 +107,10 @@ const addParent = async (req, res) => {
     email,
     password,
     phone,
-    child_id,
   } = req.body;
 
   // Required fields
-  if (!name || !email || !password || !child_id) {
+  if (!name || !email || !password) {
     return res.status(400).json({
       success: false,
       message: "name, email, password and child_id are required",
@@ -121,44 +120,7 @@ const addParent = async (req, res) => {
   try {
     const pool = await poolPromise;
 
-    // -----------------------------------
-    // 1. Check child exists
-    // -----------------------------------
-    const studentResult = await pool
-      .request()
-     
-      .query(`
-        SELECT TOP 1 Reg_no, sex
-        FROM STMTR
-        WHERE Reg_no = '${child_id}'
-      `);
-
-    if (studentResult.recordset.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Child does not exist",
-      });
-    }
-
-    // -----------------------------------
-    // 2. Get student's gender
-    // -----------------------------------
-    const gender = studentResult.recordset[0].sex;
-
-    let chgender = "Child";
-
-    if (gender && gender.toLowerCase() === "m") {
-      chgender = "Son";
-    } else if (gender && gender.toLowerCase() === "f") {
-      chgender = "Daughter";
-    }
-
-    console.log("Child gender:", gender);
-    console.log("Child relationship:", chgender);
-
-    // -----------------------------------
-    // 3. Insert Parent
-    // -----------------------------------
+   
     const parentResult = await pool
       .request()
       .query(`
@@ -176,29 +138,7 @@ const addParent = async (req, res) => {
           ('${name}', '${email}', '${password}', '${phone}')
       `);
 
-    // -----------------------------------
-    // 4. Get newly created parent ID
-    // -----------------------------------
     const parentId = parentResult.recordset[0].parent_id;
-
-    console.log("New Parent ID:", parentId);
-
-    // -----------------------------------
-    // 5. Insert ParentStudent relation
-    // -----------------------------------
-    await pool
-      .request()
-      .query(`
-        INSERT INTO ParentStudent
-          (parent_id, child_id, relationship)
-
-        VALUES
-          ('${parentId}', '${child_id}', '${chgender}')
-      `);
-
-    // -----------------------------------
-    // 6. Success response
-    // -----------------------------------
     return res.status(201).json({
       success: true,
       message: "Parent added successfully",

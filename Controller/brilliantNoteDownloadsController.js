@@ -32,14 +32,15 @@ const recordBrilliantNoteDownload = async (req, res) => {
         message: isStudent ? "Downloading student not found" : "Downloading teacher not found",
       });
     }
-
+   
     const noteResult = await pool.request()
       .input("NoteId", sql.Int, noteId)
       .query(`
-        SELECT TOP (1) Status, TeacherId
+        SELECT TOP (1) Status, TeacherId ,StudentId
         FROM brilliantStudentNotes
         WHERE note_id = @NoteId
       `);
+ const regno=noteResult.recordset[0].StudentId;
 
     if (!noteResult.recordset.length) {
       return res.status(404).json({
@@ -75,7 +76,14 @@ const recordBrilliantNoteDownload = async (req, res) => {
         FROM BrilliantNoteDownloads WITH (UPDLOCK, HOLDLOCK)
         WHERE NoteId = @NoteId AND ${downloaderColumn} = @UserId
       `);
+ 
 
+      if(studentId===regno){
+      
+        console.log("User is the owner of the note, no download record added.");
+      } else {
+       
+      
     if (!existingDownload.recordset.length) {
       await new sql.Request(transaction)
         .input("NoteId", sql.Int, noteId)
@@ -85,6 +93,7 @@ const recordBrilliantNoteDownload = async (req, res) => {
           VALUES (@NoteId, @UserId)
         `);
     }
+  }
 
     const countResult = await new sql.Request(transaction)
       .input("NoteId", sql.Int, noteId)

@@ -34,7 +34,7 @@ const getallorders = async (req, res) => {
         n.print_sides,
         n.page_ranges,
         n.PaperWeight,
-      CONVERT(varchar(5), n.pickup_time, 108) AS pickup_time,
+   CONVERT(VARCHAR(19), o.pickup_time, 120) AS pickup_time,
 
         CASE 
             WHEN n.teacher_note_id IS NOT NULL THEN 'Course Note'
@@ -48,8 +48,8 @@ const getallorders = async (req, res) => {
         ON o.order_id = n.order_id
 
     LEFT JOIN STMTR s 
-        ON s.Reg_No = o.user_id
-
+        ON s.Reg_No = o.user_id 
+ 
     LEFT JOIN EMPMTR e 
         ON e.Emp_no = o.user_id
 
@@ -69,16 +69,28 @@ const getallorders = async (req, res) => {
       AND o.photocopier_id = @photocopier_id
 
      ORDER BY
-        CASE WHEN n.pickup_time IS NULL THEN 1 ELSE 0 END ASC,
-        CONVERT(time, n.pickup_time) ASC,
-
+        CASE WHEN COALESCE(o.pickup_time, n.pickup_time) IS NULL THEN 1 ELSE 0 END ASC,
         CASE
-            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'teacher' THEN 1
-            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'student' THEN 2
-            ELSE 3
+            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'teacher'
+                THEN DATEADD(MINUTE, -2, COALESCE(o.pickup_time, n.pickup_time))
+            ELSE COALESCE(o.pickup_time, n.pickup_time)
         END ASC,
 
-        o.created_at ASC;
+        CASE
+            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'teacher' THEN 0
+            ELSE 1
+        END ASC,
+
+        CASE
+            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'student'
+                AND UPPER(LTRIM(RTRIM(s.Sex))) = 'F' THEN 0
+            WHEN LOWER(LTRIM(RTRIM(o.user_type))) = 'student'
+                AND UPPER(LTRIM(RTRIM(s.Sex))) = 'M' THEN 1
+            ELSE 2
+        END ASC,
+
+        o.created_at ASC,
+        o.order_id ASC;
         `);
 
 //     const stationeryorder = await pool.request().query(`
@@ -375,7 +387,7 @@ const updateorderstatus = async (req, res) => {
 
 const getHistory = async (req, res) => {
   const user_id = req.query.user_id;
-
+console.log(user_id)
   if (!user_id) {
     return res.status(400).json({
       success: false,
@@ -391,7 +403,7 @@ const getHistory = async (req, res) => {
      SELECT 
     o.order_id,
     o.user_id,
-
+ 
     COALESCE(s.St_firstname + ' ' + s.St_lastname,
              e.Emp_firstname + ' ' + e.Emp_lastname) AS fullname,
 
@@ -403,7 +415,7 @@ const getHistory = async (req, res) => {
     n.copies,
     n.color_mode,
     n.print_sides,
-    n.pickup_time,
+    COALESCE(o.pickup_time, n.pickup_time) AS pickup_time,
 
     COALESCE(ns.title, bs.title, pn.title) AS title,
 
@@ -452,6 +464,84 @@ ORDER BY o.created_at DESC;
   }
 };
 
+const getphotocopierHistory = async (req, res) => {
+  const user_id = req.query.user_id;
+console.log(user_id)
+  if (!user_id) {
+    return res.status(400).json({
+      success: false,
+      message: "User ID required",
+    });
+  }
+
+  try {
+    const pool = await poolPromise;
+
+    const result = await pool.request().query(`
+
+     SELECT 
+    o.order_id,
+    o.user_id,
+ 
+    COALESCE(s.St_firstname + ' ' + s.St_lastname,
+             e.Emp_firstname + ' ' + e.Emp_lastname) AS fullname,
+
+    o.user_type,
+    o.order_type,
+    o.status,
+    o.created_at,
+
+    n.copies,
+    n.color_mode,
+    n.print_sides,
+    COALESCE(o.pickup_time, n.pickup_time) AS pickup_time,
+
+    COALESCE(ns.title, bs.title, pn.title) AS title,
+
+      COALESCE(ns.file_url, bs.FilePath, pn.file_path) AS file_url,
+    COALESCE(ns.Course_no, bs.Course_no, '-') AS course_no,
+    COALESCE(ns.week_no, '-') AS week_no 
+
+FROM ORDERS o 
+
+LEFT JOIN Note_Print_detail n 
+    ON o.order_id = n.order_id
+
+LEFT JOIN STMTR s 
+    ON o.user_id = s.Reg_no
+
+LEFT JOIN EMPMTR e 
+    ON e.Emp_no = o.user_id
+
+LEFT JOIN Notes ns 
+    ON ns.note_id = n.teacher_note_id
+
+LEFT JOIN brilliantStudentNotes bs 
+    ON bs.note_id = n.student_note_id
+
+LEFT JOIN PersonalNotes pn 
+    ON pn.personal_note_id = n.personal_note_id
+
+WHERE o.photocopier_id = '${user_id}'
+  AND o.status = 'delivered'  
+
+ORDER BY o.created_at DESC;
+
+     `);
+
+    return res.json({
+      success: true,
+      message: "Delivered orders fetched successfully",
+      notedata: result.recordset
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+};
 
 const todaypendingorders =async(req,res)=>{
   const {photocopier_id}=req.body;
@@ -485,6 +575,7 @@ module.exports = {
   removeorder,
   allordercount,
   updateorderstatus,
+  getphotocopierHistory,
   getHistory,
 todaypendingorders,
-};
+}; 

@@ -153,7 +153,9 @@ const orderdetail = async (req, res) => {
     n.copies,
     n.color_mode,
     n.print_sides,
-    n.pickup_time,
+    n.PaperWeight,
+    n.page_ranges,
+    COALESCE(o.pickup_time, n.pickup_time) AS pickup_time,
     
     CASE 
         WHEN n.teacher_note_id IS NOT NULL THEN 'Course Note'
@@ -288,7 +290,7 @@ const getBrilliantCourses = async (req, res) => {
   try {
     const pool = await poolPromise;
     const result = await pool.request().query(`
-      SELECT CourseId ,TeacherId ,title,Semester_No FROM BrilliantStudents b join course c on b.CourseId = c.course_no WHERE StudentId = '${reg_no}'
+      SELECT DISTINCT CourseId ,TeacherId ,title,Semester_No FROM BrilliantStudents b join course c on b.CourseId = c.course_no WHERE StudentId = '${reg_no}'
     `);
       console.log(result)
     if (result.recordset.length > 0) {
@@ -333,10 +335,19 @@ const uploadBrilliantNotes = async (req, res) => {
   }
   try{
      const pool =await poolPromise; 
-  
+  const getdiciplineandsos = await pool.request().query(`
+    select SOS ,Final_course from STMTR where Reg_No='${reg_no}'
+  `);
+  if(getdiciplineandsos.recordset.length===0){
+    return res.status(400).json({
+      success: false,
+      message: "No matching course found for the student",
+    });
+  }
+  const { SOS, Final_course } = getdiciplineandsos.recordset[0];
      const result = await pool.request().query(`
-     insert into brilliantStudentNotes (StudentId, Course_no, TeacherId, semester, FilePath,week_no,no_of_pages, title, Status,notify_std)
-     values ('${reg_no}', '${Course_no}', '${Emp_no}', ${semester_no}, '${file}', '${week_no}', '${no_of_pages}', '${title}', 'Pending','${notify_students}')
+     insert into brilliantStudentNotes (StudentId, Course_no, TeacherId, semester, FilePath,week_no,no_of_pages, title, Status,notify_std,SOS,Discipline)
+     values ('${reg_no}', '${Course_no}', '${Emp_no}', ${semester_no}, '${file}', '${week_no}', '${no_of_pages}', '${title}', 'Pending','${notify_students}','${SOS}','${Final_course}')
      `);
      const studentname=await pool.request().query(`
       select st_firstname+' '+st_lastname as name from STMTR where reg_no='${reg_no}'`);
@@ -448,6 +459,10 @@ const studentphotocopiers= async (req,res)=>{
   }
   try {
     const pool = await poolPromise;
+
+    await pool.request().query(`
+      DELETE FROM usersphotocopiers WHERE user_ids = '${reg_no}' AND user_type = '${user_type}'
+    `);
     await pool.request().query(` 
       INSERT INTO usersphotocopiers (user_ids, photocopier_id, user_type)
       VALUES ('${reg_no}', '${photocopier_id}', '${user_type}')
@@ -585,7 +600,7 @@ const getbrilliantstudents = async (req, res) => {
   try{
     const pool= await poolPromise;
     const result= await pool.request().query(`
-    select  b.BrilliantId, s.st_firstname+' '+s.st_lastname as StudentName from BrilliantStudents b join course c on b.CourseId=c.course_no join STMTR s on s.Reg_no=b.StudentId where b.TeacherId='${teacherId}'
+    select  b.BrilliantId ,b.StudentId, s.st_firstname+' '+s.st_lastname as StudentName from BrilliantStudents b join course c on b.CourseId=c.course_no join STMTR s on s.Reg_no=b.StudentId where b.TeacherId='${teacherId}'
     `);
     return res.json({
       success: true,

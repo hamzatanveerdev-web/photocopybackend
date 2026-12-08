@@ -225,7 +225,7 @@ async function registerShopkeeper(req, res) {
       longitude !== undefined && longitude !== null && longitude !== "";
 
     if (hasLatitude || hasLongitude) {
-      // Current location: frontend must send both coordinates.
+     
       if (!hasLatitude || !hasLongitude) {
         return res.status(400).json({
           success: false,
@@ -236,15 +236,12 @@ async function registerShopkeeper(req, res) {
       lat = Number(latitude);
       lng = Number(longitude);
  } else {
-  // API key backend ki .env file se lo.
   const apiKey = process.env.GOOGLE_MAPS_API_KEY;
 
-  // Key missing ho to existing catch block error handle karega.
   if (!apiKey) {
     throw new Error("GEOAPIFY_API_KEY is not configured");
   }
 
-  // URLSearchParams address ke spaces aur commas ko URL ke liye encode karta hai.
   const params = new URLSearchParams({
     text: address.trim(),     // Shopkeeper ka likha hua address
     filter: "countrycode:pk", // Search sirf Pakistan mein karo
@@ -253,28 +250,23 @@ async function registerShopkeeper(req, res) {
     apiKey,                  // Geoapify ki API key
   });
 
-  // Geoapify ko request bhejo. 10 seconds ke baad request cancel ho jayegi.
   const response = await fetch(
     `https://api.geoapify.com/v1/geocode/search?${params}`,
     { signal: AbortSignal.timeout(10000) }
   );
 
-  // Geoapify request fail ho to existing catch block error handle karega.
   if (!response.ok) {
     throw new Error(`Geoapify request failed (${response.status})`);
   }
 
-  // Response ko JavaScript object mein convert karo.
   const data = await response.json();
 
-  // Geoapify ke results array se pehla match lo.
   const match = data.results?.[0];
 console.log("Geoapify match:", {
   address: match?.formatted,
   latitude: match?.lat,
   longitude: match?.lon,
 });
-  // Match na mile to registration form ko clear message bhejo.
   if (!match) {
     return res.status(400).json({
       success: false,
@@ -282,11 +274,9 @@ console.log("Geoapify match:", {
     });
   }
 
-  // Geoapify longitude ko `lon` ke naam se bhejta hai.
   lat = match.lat;
   lng = match.lon;
 }
-    // Validate coordinates before saving.
     if (
       !Number.isFinite(lat) ||
       !Number.isFinite(lng) ||
@@ -301,7 +291,6 @@ console.log("Geoapify match:", {
       });
     }
 
-    // Save shopkeeper and wallet together.
   
 
     const savedata = await pool.request()

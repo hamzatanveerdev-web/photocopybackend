@@ -89,6 +89,7 @@ const {
   courseNotes,
   files,
   uploadCourseNotes,
+  selectspacificcoursediscipline,
   viewenrollcoursestudent,
   markbrilliant,
   getBrilliantStudentNotesRequest,
@@ -115,6 +116,7 @@ const {
 
 const {
   autoweeklyprint,
+  deleteautoweeklyprint,
   NotesPrintRequest,
   CreateNotePrintRequest,
   personalnoteprintorder,
@@ -127,6 +129,7 @@ const {
   confirmorder,
   removeorder,
   getHistory,
+  getphotocopierHistory,
   allordercount,
   updateorderstatus,
   todaypendingorders,
@@ -154,7 +157,7 @@ const {getallusersphotocopiers,
 const {  addParent, getParents, deleteParent,loginadmin } = require('../Controller/adminController');
 
 //parent
-const {loginparent,getEnrolledChildren,addWalletAmount,getRecentTransactions } = require('../Controller/parent');
+const {loginparent,getEnrolledChildren,addParentChildren,addWalletAmount,getRecentTransactions } = require('../Controller/parent');
 
 // Route for fetching users
 router.post('/Login', Login);
@@ -177,6 +180,7 @@ router.get('/EnrolledCourses', EnrollerdCourses);
 router.get('/viewCoursesnotes',  TeacherCoursesnotes);
 router.get('/NotesPrintRequestdetails', NotesPrintRequest); 
 router.post('/autoweeklyprint', autoweeklyprint);
+router.delete('/autoweeklyprint/:id',deleteautoweeklyprint);
 router.get('/Wallet', Wallet);
 router.get('/transactions',transactions) 
 router.get('/Stationery', Stationery);
@@ -189,6 +193,8 @@ router.put('/Stationery/:id', upload.single("image"), editstationery);
 router.get('/ordercount', ordercount);
 router.get('/orderdetail', orderdetail);
 router.get('/getallorders',getallorders);
+router.get('/getphotocopierHistory',getphotocopierHistory);
+router.get('/getHistory',getHistory);
 router.post('/NotesPrintRequest', CreateNotePrintRequest);
 router.post('/updatewalletamount',updatewalletamount)
 router.post('/stationerybuyrequest',stationerybuyrequest)
@@ -231,6 +237,7 @@ router.get('/courseNotes/:Course_no',courseNotes)
 router.get('/viewenrollcoursestudent',viewenrollcoursestudent)
 router.post('/personalnoteprintrequest',files.single("file"),personalnoteprintorder)
 router.post('/uplodcoursenotes', files.single("file"), uploadCourseNotes);
+router.get('/selectspacificcoursediscipline',selectspacificcoursediscipline);
 router.post('/markbrilliant',markbrilliant);
 router.get('/getBrilliantStudentNotesRequest',getBrilliantStudentNotesRequest);
 router.put('/approveStudentNotes',approveStudentNotes);
@@ -258,6 +265,7 @@ router.delete('/parents/:id', deleteParent);
 //parent routes
 router.post('/parentlogin', loginparent);
 router.get('/enrolledchildren', getEnrolledChildren);
+router.post('/addparentchildren', addParentChildren);
 router.post('/addwalletamount', addWalletAmount);
 router.get('/recenttransactions', getRecentTransactions); 
 

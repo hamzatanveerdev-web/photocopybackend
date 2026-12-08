@@ -28,14 +28,15 @@ const Wallet = async (req, res) => {
 };
 
 const updatewalletamount = async (req, res) => {
-  const { user_id, amount, description } = req.body;
-  const shopkeeper_id = 1;
+  const { Reg_no, amount, description,photocopier_id,stdname } = req.body;
 
-  if (!user_id)  {
+console.log(Reg_no, amount, description,photocopier_id ,stdname)
+  if (!Reg_no || !amount || !description || !photocopier_id ||!stdname) { {
     return res.status(400).json({
       success: false,
-      message: "User ID required",
+      message: "User ID required or amount or description or photocopier_id or stdname",
     });
+  }
   }
 
   try {
@@ -45,9 +46,9 @@ const updatewalletamount = async (req, res) => {
     await transaction.begin();
 
     try {
-      console.log("user_id", user_id);
+      console.log("Reg_no", Reg_no);
       const balanceResult = await new sql.Request(transaction).query(`
-                SELECT balance FROM wallet WHERE user_ref_id='${user_id}'
+                SELECT balance FROM wallet WHERE user_ref_id='${Reg_no}'
             `);
 
       const balance = balanceResult.recordset[0]?.balance;
@@ -63,23 +64,23 @@ const updatewalletamount = async (req, res) => {
       await new sql.Request(transaction).query(`
                 UPDATE wallet
                 SET balance = balance - ${amount}
-                WHERE user_ref_id = '${user_id}'
+                WHERE user_ref_id = '${Reg_no}'
             `);
 
       await new sql.Request(transaction).query(`
                 INSERT INTO TRANSACTIONS (user_ref_id, amount, transaction_type, description)
-                VALUES ('${user_id}', ${amount}, 'debit', '${description}')
+                VALUES ('${Reg_no}', ${amount}, 'debit', '${description}')
             `);
 
       await new sql.Request(transaction).query(`
                 UPDATE wallet
                 SET balance = balance + ${amount}
-                WHERE user_ref_id = '${shopkeeper_id}'
+                WHERE user_ref_id = '${photocopier_id}'
             `);
-
+    const message=`Payment received from ${stdname} - ${Reg_no}`;
       await new sql.Request(transaction).query(`
                 INSERT INTO TRANSACTIONS (user_ref_id, amount, transaction_type, description)
-                VALUES ('${shopkeeper_id}', ${amount}, 'credit', 'Payment received')
+                VALUES ('${photocopier_id}', '${amount}', 'credit', '${message}')
             `);
 
       await transaction.commit();
