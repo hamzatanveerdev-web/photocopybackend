@@ -1,4 +1,15 @@
+const sql = require("mssql/msnodesqlv8");
 const { poolPromise } = require("../db");
+const dotenv = require("dotenv");
+dotenv.config();
+
+
+
+
+
+
+
+//personal note ka lya file ka pages count kra gi api
 
 // student course data get function
 async function EnrollerdCourses(req, res) {
@@ -6,21 +17,13 @@ async function EnrollerdCourses(req, res) {
   try {
     console.log(regno);
     const pool = await poolPromise;
-
+ 
     const result = await pool.request().query(`
-    SELECT c.REG_NO, a.SEM_STATUS,c.Course_no,c.SECTION,c.CrsSemNo,(SELECT TOP 1 Course_desc FROM CRSMTR cr
+    SELECT Empd.Emp_firstname+' '+Empd.Emp_lastname as fullName, Empd.Emp_no, c.REG_NO, a.SEM_STATUS,c.Course_no,c.SECTION,c.CrsSemNo,(SELECT TOP 1 Course_desc FROM CRSMTR cr
          WHERE cr.Course_no = c.Course_no) AS Course_desc,a.Semester_no,c.DISCIPLINE
-    FROM Crsdtl c
-    JOIN Accgpa a 
-        ON c.REG_NO = a.REG_NO 
-        AND c.Semester_no = a.Semester_no
-    WHERE c.REG_NO = '${regno}'
-      AND a.Semester_no = (
-          SELECT MAX(Semester_no)
-          FROM Accgpa
-          WHERE REG_NO='${regno}'
-      )
-`);
+    FROM Crsdtl c JOIN Accgpa a  ON c.REG_NO = a.REG_NO  AND c.Semester_no = a.Semester_no  Join  EMPMTR Empd ON c.Emp_no=Empd.Emp_no  WHERE c.REG_NO = '${regno}'
+      AND a.Semester_no = (SELECT MAX(Semester_no) FROM Accgpa  WHERE REG_NO='${regno}')
+    `);
     if (result.recordset.length > 0) {
       res.json({
         success: true,
@@ -44,8 +47,10 @@ async function EnrollerdCourses(req, res) {
 async function TeacherCoursesnotes(req, res) {
   const courseNo = req.query.Course_no;
   const section = req.query.SECTION;
-  const DISCIPLINE = req.query.DISCIPLINE;
+  const DISCIPLINE = req.query.DISCIPLINE; 
   const sem_no = req.query.Semester_no;
+
+
   console.log(courseNo, section, DISCIPLINE, sem_no);
 
   if (!courseNo || !section || !DISCIPLINE || !sem_no) {
@@ -59,7 +64,7 @@ async function TeacherCoursesnotes(req, res) {
     const pool = await poolPromise;
 
     const result = await pool.request().query`
-          SELECT DISTINCT a.COURSE_NO,n.week_no,n.no_of_pages,n.title,n.note_id,e.Emp_no,
+          SELECT DISTINCT a.COURSE_NO,n.file_url,n.week_no,n.no_of_pages,n.title,n.note_id,e.Emp_no,
                 e.Emp_firstname + ' ' + e.Emp_lastname AS Teacher_Name FROM ALLOCATE a 
                 JOIN EMPMTR e ON e.Emp_no = a.Emp_no
           JOIN Notes n On a.EMP_NO=n.Emps_no
@@ -70,11 +75,17 @@ async function TeacherCoursesnotes(req, res) {
                 AND a.DISCIPLINE = ${DISCIPLINE}
                 AND a.SEMESTER_NO = ${sem_no}
          `;
+   
 
+         console.log("result---------------", result);
 
          const studentnotesfind=await pool.request().query(`
           
-          select bsn.Course_no,bsn.note_id ,bsn.StudentId,s.st_firstname+' '+s.st_lastname as fullname,s.Final_course,s.Section, bsn.TeacherId,bsn.week_no,bsn.no_of_pages ,bsn.title,bsn.semester  from brilliantStudentNotes bsn left  join STMTR s on s.Reg_no=bsn.StudentId   where Course_no='${courseNo}' 
+          select bsn.Course_no,bsn.note_id,bsn.FilePath ,bsn.StudentId,s.st_firstname+' '+s.st_lastname as fullname,s.Final_course,s.Section, bsn.TeacherId,bsn.week_no,bsn.no_of_pages ,bsn.title,bsn.semester,
+          (select count(*) from BrilliantNoteDownloads bnd where bnd.NoteId=bsn.note_id) as download_count,
+          (select count(*) from BrilliantNoteRatings bnr where bnr.NoteId=bsn.note_id) as rating_count,
+          (select avg(cast(bnr.Stars as decimal(4,2))) from BrilliantNoteRatings bnr where bnr.NoteId=bsn.note_id) as average_rating
+          from brilliantStudentNotes bsn left join STMTR s on s.Reg_no=bsn.StudentId where Course_no='${courseNo}' and bsn.Status='Approved'
           `)
     res.json({
       success: true,
@@ -88,7 +99,7 @@ async function TeacherCoursesnotes(req, res) {
       success: false,
       error: err.message,
     });
-  }
+  }   
 }
 
 const ordercount = async (req, res) => {
@@ -133,6 +144,7 @@ const orderdetail = async (req, res) => {
     o.created_at,
     o.status,
     o.user_type,
+    ns.file_url,
 
     COALESCE(ns.title, pn.title, bs.title) AS title,
     COALESCE(ns.Course_no, '-') AS course_no,
@@ -142,7 +154,7 @@ const orderdetail = async (req, res) => {
     n.color_mode,
     n.print_sides,
     n.pickup_time,
-
+    
     CASE 
         WHEN n.teacher_note_id IS NOT NULL THEN 'Course Note'
         WHEN n.student_note_id IS NOT NULL THEN 'Student Note'
@@ -326,6 +338,33 @@ const uploadBrilliantNotes = async (req, res) => {
      insert into brilliantStudentNotes (StudentId, Course_no, TeacherId, semester, FilePath,week_no,no_of_pages, title, Status,notify_std)
      values ('${reg_no}', '${Course_no}', '${Emp_no}', ${semester_no}, '${file}', '${week_no}', '${no_of_pages}', '${title}', 'Pending','${notify_students}')
      `);
+     const studentname=await pool.request().query(`
+      select st_firstname+' '+st_lastname as name from STMTR where reg_no='${reg_no}'`);
+      const name =studentname.recordset[0].name;
+
+    const noteMessage = `${name} has sent a request to approve the note "${title}" for Course ${Course_no}`;
+     await pool
+       .request()
+       .input("receiver_id", sql.VarChar(50), Emp_no)
+       .input("receiver_role", sql.VarChar(20), "teacher")
+       .input("sender_id", sql.VarChar(50), reg_no)
+       .input("sender_role", sql.VarChar(20), "student")
+       .input("notification_type", sql.VarChar(50), "NOTE_REQUEST")
+       .input("title", sql.VarChar(200), "Note Approval Request")
+       .input("message", sql.VarChar(500), noteMessage)
+       .input("reference_id", sql.Int, null)
+       .input("reference_type", sql.VarChar(50), "NOTE")
+       .input("is_read", sql.Bit, 0).query(`
+         INSERT INTO Notifications (
+           receiver_id, receiver_role, sender_id, sender_role,
+           notification_type, title, message, reference_id, reference_type, is_read
+         )
+         VALUES (
+           @receiver_id, @receiver_role, @sender_id, @sender_role,
+           @notification_type, @title, @message, @reference_id, @reference_type, @is_read
+         );
+       `);
+
      return res.json({
       success: true,
       message: "Notes uploaded successfully",
@@ -352,7 +391,8 @@ const getBrilliantNotes = async (req, res) => {
   try {
     const pool = await poolPromise;
     const result = await pool.request().query(`
-      SELECT distinct bsn.*, c.Course_desc, e.Emp_firstname + ' ' + e.Emp_lastname AS TeacherName
+      SELECT distinct bsn.*, c.Course_desc, e.Emp_firstname + ' ' + e.Emp_lastname AS TeacherName,
+        (SELECT COUNT(*) FROM BrilliantNoteDownloads bnd WHERE bnd.NoteId = bsn.note_id) AS download_count
       FROM brilliantStudentNotes bsn
       LEFT JOIN CRSMTR c ON c.course_no = bsn.Course_no
       LEFT JOIN EMPMTR e ON e.Emp_no = bsn.TeacherId
@@ -373,7 +413,347 @@ const getBrilliantNotes = async (req, res) => {
     });
   }
 };
+
+const getallphotocopier = async (req, res) => {
+  try {
+    const pool = await poolPromise;
+    const result = await pool.request().query(`
+      SELECT id, photocopier_name, shop_name,address,phone FROM Photocopier
+    `);
+    return res.json({
+      success: true,
+      message: "Photocopiers fetched successfully",
+      data: result.recordset,
+    });
+  }
+  catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+
+};
+
+//add student photocopier selection list in db 
+const studentphotocopiers= async (req,res)=>{
+
+  const {reg_no,photocopier_id,user_type}=req.body;
+  if (!reg_no || !photocopier_id || !user_type) {
+    return res.status(400).json({
+      success: false,
+      message: "Registration number, photocopier id, and user type required",
+    });
+  }
+  try {
+    const pool = await poolPromise;
+    await pool.request().query(` 
+      INSERT INTO usersphotocopiers (user_ids, photocopier_id, user_type)
+      VALUES ('${reg_no}', '${photocopier_id}', '${user_type}')
+    `); 
+    return res.json({
+      success: true,
+      message: "Photocopier selection saved successfully",
+    });
+  }
+  catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+}
+
+const studentphotocopiersget= async (req,res)=>{
+  const reg_no=req.query.reg_no;
+  const user_type=req.query.user_type;
+  if (!reg_no || !user_type) {
+    return res.status(400).json({
+      success: false,
+      message: "Registration number and user type required",
+    });
+  }
+  try {
+
+
+    const pool = await poolPromise;
+    const result = await pool.request().query(`
+      SELECT p.id,
+       p.shop_name
+      FROM Photocopier p
+      INNER JOIN usersphotocopiers up ON p.id = up.photocopier_id
+      WHERE up.user_ids = '${reg_no}' AND up.user_type = '${user_type}'
+    `);
+    return res.json({
+      success: true,
+
+      message: "Photocopiers fetched successfully",
+      data: result.recordset,
+    });
+  }
+  catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+}
+
+const deletestudentselectedphotocopier= async (req,res)=>{
+  const reg_no=req.query.reg_no;
+  const photocopier_id=req.query.photocopier_id;
+  const user_type=req.query.user_type;
+  if (!reg_no || !photocopier_id || !user_type) {
+    return res.status(400).json({
+      success: false,
+      message: "Registration number, photocopier id, and user type required",
+    });
+  }
+  try {
+    const pool = await poolPromise; 
+    await pool.request().query(` 
+      DELETE FROM usersphotocopiers WHERE user_ids = '${reg_no}' AND photocopier_id = '${photocopier_id}' AND user_type = '${user_type}'
+    `); 
+    return res.json({
+      success: true,
+      message: "Photocopier selection deleted successfully",
+    });
+  }
+  catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+}
+
+
+
+const coursenotesonly = async (req, res) => {
+  const courseId = req.query.Course_no;
+  
+  if (!courseId) {
+    return res.status(400).json({
+      success: false,
+      message: "Course ID is required",
+    });
+  }
+  
+  try {
+    const pool = await poolPromise;
+    const result = await pool.request().query(`
+      SELECT DISTINCT n.note_id, n.week_no, n.title
+      FROM Notes n
+      JOIN ALLOCATE a ON a.EMP_NO = n.Emps_no AND n.Course_no = a.COURSE_NO
+      JOIN EMPMTR e ON e.Emp_no = a.Emp_no
+      WHERE a.COURSE_NO = '${courseId}'
+    `);
+
+    console.log("result---------------", result);
+    
+    return res.json({
+      success: true,
+      message: "Course notes fetched successfully",
+      data: result.recordset,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+};
+
+
+
+
+//get briilant base on teacher id 
+const getbrilliantstudents = async (req, res) => {
+  const teacherId = req.query.TeacherId;
+
+  if (!teacherId) {
+    return res.status(400).json({
+      success: false,
+      message: "Teacher ID is required",
+    });
+  }
+  try{
+    const pool= await poolPromise;
+    const result= await pool.request().query(`
+    select  b.BrilliantId, s.st_firstname+' '+s.st_lastname as StudentName from BrilliantStudents b join course c on b.CourseId=c.course_no join STMTR s on s.Reg_no=b.StudentId where b.TeacherId='${teacherId}'
+    `);
+    return res.json({
+      success: true,
+      message: "Brilliant students fetched successfully",
+      students: result.recordset,
+    });
+  }
+  catch(err){
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+
+  }
+
+}
+
+
+function haversineDistanceKm(lat1, lon1, lat2, lon2) {
+  const EARTH_RADIUS_KM = 6371;
+  const toRadians = (degrees) => (degrees * Math.PI) / 180;
+
+  const dLat = toRadians(lat2 - lat1);
+  const dLon = toRadians(lon2 - lon1);
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(lat1)) *
+      Math.cos(toRadians(lat2)) *
+      Math.sin(dLon / 2) ** 2;
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return EARTH_RADIUS_KM * c;
+}
+
+const findnearest = async (req, res) => {
+  const input =req.body;
+  let latitude = input.latitude;
+  let longitude = input.longitude ?? input.lng ?? input.long;
+  const address = input.address;
+
+  const isMissing = (value) => value == null || String(value).trim() === "";
+  const missingLat = isMissing(latitude);
+  const missingLon = isMissing(longitude);
+
+  try {
+    if (missingLat !== missingLon) {
+      return res.status(400).json({
+        success: false,
+        message: "Both latitude and longitude are required",
+      });
+    }
+
+    // Coordinates missing hain, is liye address se nikalo.
+    if (missingLat && missingLon) {
+      if (typeof address !== "string" || !address.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Provide an address or both latitude and longitude",
+        });
+      }
+
+      const apiKey =
+        process.env.GEOAPIFY_API_KEY || process.env.GOOGLE_MAPS_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({
+          success: false,
+          message: "Geocoding API key is not configured",
+        });
+      }
+
+      const params = new URLSearchParams({
+        text: address.trim(),
+        filter: "countrycode:pk",
+        format: "json",
+        limit: "1",
+        apiKey,
+      });
+
+      const response = await fetch(
+        `https://api.geoapify.com/v1/geocode/search?${params}`,
+        { signal: AbortSignal.timeout(10000) }
+      );
+
+      if (!response.ok) {
+        return res.status(502).json({
+          success: false,
+          message: "Could not look up the address",
+        });
+      }
+
+      const { results } = await response.json();
+      const location = results?.[0];
+
+      if (!location) {
+        return res.status(400).json({
+          success: false,
+          message: "Address not found",
+        });
+      }
+
+      latitude = location.lat;
+      longitude = location.lon;
+    }
+
+    latitude = Number(latitude);
+    longitude = Number(longitude);
+
+    if (
+      !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+      !Number.isFinite(longitude) || Math.abs(longitude) > 180
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid latitude or longitude",
+      });
+    }
+
+    const pool = await poolPromise;
+    const { recordset } = await pool.request().query(`
+      SELECT id, photocopier_name, shop_name, address, phone, latitude, longitude
+      FROM Photocopier
+      WHERE latitude IS NOT NULL
+        AND longitude IS NOT NULL
+        AND latitude BETWEEN -90 AND 90
+        AND longitude BETWEEN -180 AND 180
+    `);
+
+    const data = recordset
+      .filter((shop) => {
+        const shopLat = Number(shop.latitude);
+        const shopLon = Number(shop.longitude);
+        return Number.isFinite(shopLat) && Number.isFinite(shopLon);
+      })
+      .map((shop) => ({
+        ...shop,
+        distance_km: haversineDistanceKm(
+          latitude,
+          longitude,
+          Number(shop.latitude),
+          Number(shop.longitude)
+        ),
+      }))
+      .sort((a, b) => a.distance_km - b.distance_km)
+      .slice(0, 3)
+      .map((shop) => ({
+        ...shop,
+        distance_km: Number(shop.distance_km.toFixed(2)),
+      }));
+
+    return res.json({
+      success: true,
+      coordinates: { latitude, longitude },
+      data,
+    });
+  } catch (err) {
+    console.error("findnearest error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Could not find nearby photocopiers",
+    });
+  }
+};
+
+
 module.exports = {
+  coursenotesonly,
     TeacherCoursesnotes,
   EnrollerdCourses,
   ordercount,
@@ -381,5 +761,13 @@ module.exports = {
   isbrilliant,
   getBrilliantCourses,
   uploadBrilliantNotes,
-  getBrilliantNotes
+  getBrilliantNotes,
+  getallphotocopier,
+  findnearest,
+  haversineDistanceKm,
+
+  studentphotocopiers,
+  deletestudentselectedphotocopier,
+  studentphotocopiersget,
+  getbrilliantstudents
 };

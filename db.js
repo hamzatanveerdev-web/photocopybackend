@@ -3,16 +3,20 @@ const config = require('./sqlconnection');
 
 console.log("Connecting to the database...");
 
-const poolPromise = new sql.ConnectionPool(config)
-    .connect()
-    .then(pool => {
+async function connectDB() {
+    try {
+        const pool = await new sql.ConnectionPool(config).connect();
+
         console.log("✅ Database Connected");
+
         return pool;
-        
-    })
-    .catch(err => {
+    } catch (err) {
         console.error("❌ DB Connection Failed:", err);
-    });
+        throw err;
+    }
+}
+
+const poolPromise = connectDB();
 
 module.exports = {
     sql,

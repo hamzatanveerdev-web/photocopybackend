@@ -14,7 +14,7 @@
 const config = {
   driver: 'msnodesqlv8', 
   connectionString:
-    "Driver={ODBC Driver 17 for SQL Server};Server=DESKTOP-DBGMHUM\\SQLEXPRESS;Database=BIITDBNew;Trusted_Connection=yes;TrustServerCertificate=yes;"
+    "Driver={ODBC Driver 17 for SQL Server};Server=hamza0322\\SQLEXPRESS;Database=BIITDBNew;Trusted_Connection=yes;TrustServerCertificate=yes;"
 };
-
+ 
 module.exports = config;
